@@ -201,7 +201,7 @@ onr = api.consultar_onr_imovel("cns-matricula", cns="000000", matricula="12345")
 recibo = api.ler_recibo_car("recibo.pdf")
 ```
 
-`encontrado` é `None` quando a fonte está fora: confira `source_status` antes de tratar como "não encontrado". Cada chamada respondida cobra 1 consulta. Nas rotas de CAR e ONR o SDK repete no máximo uma vez, só em `503` (respeitando `Retry-After`); o demonstrativo não repete em erro `5xx`, e o `429` de teto diário (`LIMITE_DIARIO_*`) ou de consultas simultâneas (`CONSULTAS_SIMULTANEAS`) nunca é repetido. O recibo que passa de 5 MB ou não começa com `%PDF-` é recusado antes do envio (`ValueError`).
+`encontrado` é `None` quando a fonte está fora: confira `source_status` antes de tratar como "não encontrado". Cada chamada respondida cobra 1 consulta. No entorno por código, o CAR de referência abre a página 1 (que pode ter limite + 1 itens) e não se repete nas páginas seguintes. Nas rotas de CAR e ONR o SDK repete no máximo uma vez, só em `503` (respeitando `Retry-After`); o demonstrativo não repete em erro `5xx`, e o `429` de teto diário (`LIMITE_DIARIO_*`) ou de consultas simultâneas (`CONSULTAS_SIMULTANEAS`) nunca é repetido. O recibo que passa de 5 MB ou não começa com `%PDF-` é recusado antes do envio (`ValueError`).
 
 ### Monitor de NF-e por chave
 
