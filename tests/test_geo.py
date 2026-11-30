@@ -238,6 +238,26 @@ class GeoTest(unittest.TestCase):
             self.api.consultar_car_imovel(CAR)
         self.assertEqual(ctx.exception.code, "SALDO_INSUFICIENTE")
 
+    def test_mensagem_do_erro_vem_de_detail_message(self):
+        from fiscalapi_br import BadRequestError, InsufficientBalanceError
+
+        self.respostas[:] = [(402, {"detail": {"title": "SALDO_INSUFICIENTE", "message": "Saldo insuficiente."}})]
+        with self.assertRaises(InsufficientBalanceError) as ctx:
+            self.api.consultar_car_imovel(CAR)
+        self.assertEqual(str(ctx.exception), "Saldo insuficiente.")
+        # detail em texto continua como antes
+        self.respostas[:] = [(400, {"detail": "Parâmetro inválido"})]
+        with self.assertRaises(BadRequestError) as ctx:
+            self.api.consultar_car_imovel(CAR)
+        self.assertEqual(str(ctx.exception), "Parâmetro inválido")
+
+    def test_503_com_retry_after_2_espera_2_segundos(self):
+        self.respostas[:] = [erro(503, "FONTE_OCUPADA", retry_after="2"), (200, {})]
+        with mock.patch("time.sleep") as dorme:
+            self.api.consultar_car_imovel(CAR)
+        self.assertEqual(len(self.chamadas), 2)
+        dorme.assert_called_once_with(2.0)
+
     def test_versao(self):
         self.assertEqual(__version__, "0.8.0")
 

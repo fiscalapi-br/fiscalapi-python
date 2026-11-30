@@ -1257,6 +1257,10 @@ def _error_from_response(status: int, raw: bytes, headers: Mapping[str, str]) ->
         detail = body.get("message") or body.get("detail")
         if isinstance(detail, str) and detail:
             message = detail
+        elif isinstance(detail, dict):
+            texto = detail.get("message")
+            if isinstance(texto, str) and texto:
+                message = texto
         elif isinstance(detail, list) and detail:
             message = "; ".join(str(d.get("msg", d)) if isinstance(d, dict) else str(d) for d in detail)
         request_id = body.get("request_id") or None
