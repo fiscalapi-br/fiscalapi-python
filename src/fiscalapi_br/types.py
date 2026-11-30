@@ -7,7 +7,7 @@ SDK não descarta nada do que a API devolve.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import List, Literal, Optional, TypedDict, Union
+from typing import Any, Dict, List, Literal, Optional, TypedDict, Union
 
 StatusFonte = Literal["success", "error", "timeout", "skipped"]
 StatusCertidao = Literal[
@@ -816,3 +816,189 @@ class AvisoWebhookNfse(NotaNfse, total=False):
     """Corpo do aviso do webhook da emissão: a nota no momento do evento."""
 
     evento: EventoWebhookNfse
+
+
+# ------------------------------------------------------------ CAR e ONR
+
+GeoJsonGeometria = Dict[str, Any]
+
+
+class CarImovel(TypedDict, total=False):
+    codigo: str
+    status: Optional[str]
+    condicao: Optional[str]
+    tipo: Optional[str]
+    area_ha: Optional[float]
+    modulos_fiscais: Optional[float]
+    uf: Optional[str]
+    municipio: Optional[str]
+    cod_municipio_ibge: Optional[str]
+    data_cadastro: Optional[str]
+    # None com geometria_saida="nenhuma" (exceto na busca por polígono)
+    vertices: Optional[int]
+    geometria: Optional[GeoJsonGeometria]
+    # True no CAR de referência do entorno por código
+    referencia: bool
+
+
+class CarImovelResponse(TypedDict, total=False):
+    request_id: str
+    consultado_em: str
+    source_status: SourceStatus
+    cached: bool
+    # None quando a fonte está fora: confira source_status antes de tratar como "não encontrado"
+    encontrado: Optional[bool]
+    imovel: Optional[CarImovel]
+
+
+class CarEntornoResponse(TypedDict, total=False):
+    request_id: str
+    consultado_em: str
+    source_status: SourceStatus
+    encontrado: Optional[bool]
+    recorte: Optional[List[float]]
+    pagina: int
+    tem_mais: bool
+    imoveis: List[CarImovel]
+
+
+class RestricaoCar(TypedDict, total=False):
+    descricao: str
+    data: Optional[str]
+
+
+class DemonstrativoCar(TypedDict, total=False):
+    codigo: str
+    status: Optional[str]
+    condicao: Optional[str]
+    data_registro: Optional[str]
+    data_retificacao: Optional[str]
+    data_analise: Optional[str]
+    houve_retificacao: Optional[bool]
+    aderiu_pra: Optional[bool]
+    condicao_pra: Optional[str]
+    modulos_fiscais: Optional[float]
+    area_ha: Optional[float]
+    centroide: Optional[Dict[str, float]]
+    municipio: Optional[str]
+    uf: Optional[str]
+    # áreas declaradas em hectares (area_app, area_rl_declarada, area_vegetacao_nativa etc.)
+    areas: Dict[str, Union[float, str, None]]
+    restricoes: List[RestricaoCar]
+    tem_ti: Optional[bool]
+    tem_tq: Optional[bool]
+
+
+class DemonstrativoCarResponse(TypedDict, total=False):
+    request_id: str
+    consultado_em: str
+    source_status: SourceStatus
+    cached: bool
+    encontrado: Optional[bool]
+    demonstrativo: Optional[DemonstrativoCar]
+
+
+class MatriculaCandidata(TypedDict, total=False):
+    matricula: str
+    cns: Optional[str]
+    cartorio: Optional[str]
+    cnm: Optional[str]
+    origem: Literal["registro", "sigef"]
+    tipo: Literal["vinculada_no_registro", "sobreposicao_registral"]
+    fracao_do_car: float
+    fracao_da_matricula: float
+    parcela_sigef: Optional[str]
+
+
+class MatriculasCarResponse(TypedDict, total=False):
+    request_id: str
+    consultado_em: str
+    source_status: SourceStatus
+    cached: bool
+    codigo_car: str
+    encontrado: Optional[bool]
+    vinculadas: List[MatriculaCandidata]
+    # sobreposição registral não é a matrícula declarada no CAR (essa só consta no recibo)
+    sobreposicao: List[MatriculaCandidata]
+    sobreposicao_truncada: bool
+    aviso: str
+
+
+class MatriculaDeclarada(TypedDict, total=False):
+    numero: str
+    numero_normalizado: str
+    data: Optional[str]
+    livro: Optional[str]
+    folha: Optional[str]
+    municipio_cartorio: Optional[str]
+
+
+class ConferenciaRecibo(TypedDict, total=False):
+    car_na_base: Optional[bool]
+    area_confere: Optional[bool]
+    status_na_base: Optional[str]
+
+
+class ReciboCarResponse(TypedDict, total=False):
+    request_id: str
+    consultado_em: str
+    source_status: SourceStatus
+    codigo_car: str
+    nome_imovel: Optional[str]
+    municipio: Optional[str]
+    uf: Optional[str]
+    area_ha: Optional[float]
+    modulos_fiscais: Optional[float]
+    data_cadastro: Optional[str]
+    matriculas: List[MatriculaDeclarada]
+    conferencia: ConferenciaRecibo
+
+
+class ImovelOnr(TypedDict, total=False):
+    matricula: Optional[str]
+    cns: Optional[str]
+    cnm: Optional[str]
+    cartorio: Optional[str]
+    municipio: Optional[str]
+    nome_imovel: Optional[str]
+    situacao: Optional[str]
+    area_ha: Optional[float]
+    perimetro_m: Optional[float]
+    origem: Literal["registro", "sigef"]
+    parcela_sigef: Optional[str]
+    geometria: Optional[GeoJsonGeometria]
+    precisao_geometria: Literal["completa", "aproximada_10m"]
+
+
+class OnrImoveisResponse(TypedDict, total=False):
+    request_id: str
+    consultado_em: str
+    source_status: SourceStatus
+    cached: bool
+    total: int
+    imoveis: List[ImovelOnr]
+
+
+class OnrEntornoResponse(TypedDict, total=False):
+    request_id: str
+    consultado_em: str
+    source_status: SourceStatus
+    total: int
+    truncado: bool
+    imoveis: List[ImovelOnr]
+
+
+class CircunscricaoOnr(TypedDict, total=False):
+    cns: str
+    cartorio: str
+    uf: Optional[str]
+    comarca: Optional[str]
+    abrangencia: Optional[str]
+    exata: bool
+
+
+class CircunscricaoResponse(TypedDict, total=False):
+    request_id: str
+    consultado_em: str
+    source_status: SourceStatus
+    circunscricoes: List[CircunscricaoOnr]

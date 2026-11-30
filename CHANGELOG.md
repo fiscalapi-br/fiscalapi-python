@@ -2,6 +2,15 @@
 
 As versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada tag `vX.Y.Z` publica o pacote no PyPI.
 
+## 0.8.0 (2026-11-30)
+
+- CAR e ONR (Registro de Imóveis):
+  - CAR: `consultar_car_imovel`, `consultar_car_entorno`, `consultar_car_entorno_por_geometria`, `consultar_car_demonstrativo`, `consultar_car_matriculas`, `ler_recibo_car` (PDF cru, `application/pdf`, até 5 MB, conferido antes do envio);
+  - ONR: `consultar_onr_imovel`, `consultar_onr_entorno`, `consultar_onr_circunscricao`.
+- Tipos das respostas (`CarImovelResponse`, `OnrImoveisResponse`, `ReciboCarResponse` etc.).
+- Nova tentativa nessas rotas: no máximo 1, só em `503` (com `Retry-After`); o demonstrativo não repete `5xx`; `429` `LIMITE_DIARIO_*` e `CONSULTAS_SIMULTANEAS` nunca são repetidos; falha de rede não é repetida. Os demais métodos não mudam.
+- `FiscalAPIError.code` passa a vir também de `detail.title`.
+
 ## 0.7.0 (2026-11-22)
 
 - Emissão de NFS-e Nacional (`/api/nfse`):

@@ -13,7 +13,7 @@ import urllib.request
 import uuid as _uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union, cast
+from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Sequence, Tuple, Union, cast
 
 from ._errors import (
     APIConnectionError,
@@ -28,12 +28,15 @@ from ._version import __version__
 from .types import (
     AmbienteNfse,
     CadastroMonitorResponse,
+    CarEntornoResponse,
+    CarImovelResponse,
     CertidaoFederalResponse,
     CertidoesTodasResponse,
     CertificadoNfse,
     ChaveMonitorada,
     ChaveMonitoradaDetalhe,
     ChaveParaMonitorar,
+    CircunscricaoResponse,
     CNDResponse,
     CNDTodosResponse,
     CnirResponse,
@@ -41,17 +44,23 @@ from .types import (
     ConsultaIEResponse,
     ConsultaIETodosResponse,
     CteXmlResponse,
+    DemonstrativoCarResponse,
     DifalSaidaResponse,
     EmpresaNfse,
     EmpresaNfseIn,
     EmpresaNfsePatch,
+    GeoJsonGeometria,
     ListaChavesMonitoradas,
+    MatriculasCarResponse,
     NfeXmlResponse,
     NfseResponse,
     NotaNfse,
     NotaNfseIn,
+    OnrEntornoResponse,
+    OnrImoveisResponse,
     PaginaNotasNfse,
     PerfilProdutorResponse,
+    ReciboCarResponse,
     ReenvioWebhookNfse,
     RemoverMonitorResponse,
     SegredoWebhookRotacionado,
@@ -77,6 +86,17 @@ _RETRYABLE_ANY_METHOD = {429}
 _RETRYABLE_IDEMPOTENT = {500, 502, 503, 504}
 _MAX_BACKOFF = 30.0
 _MAX_RETRY_AFTER = 60.0
+
+# Rotas de CAR e ONR: cada resposta cobra, então há no máximo 1 nova tentativa, só em 503
+# (honrando Retry-After). O demonstrativo não repete 5xx. 429 de teto diário e de consultas
+# simultâneas nunca é repetido; falha de rede também não.
+RECIBO_CAR_MAX_BYTES = 5 * 1024 * 1024
+_GEO_MAX_RETRIES = 1
+_GEO_SEM_RETRY_429 = re.compile(r"^(LIMITE_DIARIO_|CONSULTAS_SIMULTANEAS$)")
+GeometriaSaida = Literal["completa", "nenhuma"]
+TipoBuscaOnr = Literal[
+    "cnm", "sigef-certificacao", "snci-certificacao", "ccir", "rip", "sncr", "nome-imovel", "car", "cns-matricula"
+]
 
 Certificado = Union[bytes, bytearray, str, "os.PathLike[str]"]
 
@@ -754,6 +774,162 @@ class FiscalAPI:
         params = _um_documento(cpf=cpf, cnpj=cnpj)
         return cast(CnirResponse, self._get("/api/consultar-cnir", params))
 
+    # ---------------------------------------------------------- CAR e ONR
+
+    def consultar_car_imovel(self, codigo: str, *, force_fresh: bool = False) -> CarImovelResponse:
+        """Imóvel no CAR pelo código de inscrição (``GET /api/consultar-car-imovel``)."""
+        params = {"codigo": _codigo_car(codigo), "force_fresh": force_fresh or None}
+        return cast(CarImovelResponse, self._request("GET", "/api/consultar-car-imovel", params=params, geo="padrao"))
+
+    def consultar_car_entorno(
+        self,
+        *,
+        codigo: Optional[str] = None,
+        lat: Optional[float] = None,
+        lng: Optional[float] = None,
+        raio_m: Optional[int] = None,
+        bbox: Optional[str] = None,
+        limite: Optional[int] = None,
+        pagina: Optional[int] = None,
+        geometria_saida: Optional[GeometriaSaida] = None,
+    ) -> CarEntornoResponse:
+        """Imóveis do CAR numa área (``GET /api/consultar-car-entorno``).
+
+        Um modo de busca só: ``codigo`` (+ ``raio_m``), ``lat`` + ``lng`` (+ ``raio_m``) ou ``bbox``
+        (``minx,miny,maxx,maxy``). ``geometria_saida="nenhuma"`` omite os polígonos.
+        """
+        params: Dict[str, Any] = {
+            "codigo": _codigo_car(codigo) if codigo and codigo.strip() else None,
+            **_area_geo(codigo, lat, lng, raio_m, bbox),
+            "limite": limite,
+            "pagina": pagina,
+            "geometria_saida": geometria_saida,
+        }
+        return cast(CarEntornoResponse, self._request("GET", "/api/consultar-car-entorno", params=params, geo="padrao"))
+
+    def consultar_car_entorno_por_geometria(
+        self,
+        geometria: GeoJsonGeometria,
+        *,
+        buffer_m: Optional[int] = None,
+        limite: Optional[int] = None,
+        pagina: Optional[int] = None,
+        geometria_saida: Optional[GeometriaSaida] = None,
+    ) -> CarEntornoResponse:
+        """Imóveis do CAR que cruzam um polígono GeoJSON (``POST /api/consultar-car-entorno``).
+
+        ``buffer_m`` alarga o polígono (0 a 5.000 m).
+        """
+        if not isinstance(geometria, dict) or not geometria:
+            raise ValueError("Informe a geometria (GeoJSON Polygon ou MultiPolygon).")
+        corpo: Dict[str, Any] = {"geometria": geometria}
+        for chave, valor in (
+            ("buffer_m", buffer_m), ("limite", limite), ("pagina", pagina), ("geometria_saida", geometria_saida),
+        ):
+            if valor is not None:
+                corpo[chave] = valor
+        return cast(
+            CarEntornoResponse, self._request("POST", "/api/consultar-car-entorno", json_body=corpo, geo="padrao")
+        )
+
+    def consultar_car_demonstrativo(self, codigo: str, *, force_fresh: bool = False) -> DemonstrativoCarResponse:
+        """Demonstrativo do CAR (``GET /api/consultar-car-demonstrativo``).
+
+        Em erro ``5xx`` não há nova tentativa automática: cada resposta cobra.
+        """
+        params = {"codigo": _codigo_car(codigo), "force_fresh": force_fresh or None}
+        return cast(
+            DemonstrativoCarResponse,
+            self._request("GET", "/api/consultar-car-demonstrativo", params=params, geo="demonstrativo"),
+        )
+
+    def consultar_car_matriculas(self, codigo: str, *, force_fresh: bool = False) -> MatriculasCarResponse:
+        """Matrículas ligadas a um CAR (``GET /api/consultar-car-matriculas``)."""
+        params = {"codigo": _codigo_car(codigo), "force_fresh": force_fresh or None}
+        return cast(
+            MatriculasCarResponse, self._request("GET", "/api/consultar-car-matriculas", params=params, geo="padrao")
+        )
+
+    def ler_recibo_car(self, pdf: Union[bytes, bytearray, str, "os.PathLike[str]"]) -> ReciboCarResponse:
+        """Lê o recibo de inscrição do CAR (``POST /api/ler-recibo-car``).
+
+        O PDF vai como corpo cru (``Content-Type: application/pdf``). Aceita os bytes ou o
+        caminho do arquivo. Recusa antes de enviar o que passa de 5 MB ou não começa com ``%PDF-``.
+        """
+        if isinstance(pdf, (str, os.PathLike)):
+            with open(pdf, "rb") as fh:
+                dados = fh.read(RECIBO_CAR_MAX_BYTES + 1)
+        else:
+            dados = bytes(pdf)
+        if not dados:
+            raise ValueError("Informe o PDF do recibo.")
+        if len(dados) > RECIBO_CAR_MAX_BYTES:
+            raise ValueError("O recibo passa de 5 MB.")
+        if not dados.startswith(b"%PDF-"):
+            raise ValueError("O arquivo não é um PDF.")
+        return cast(
+            ReciboCarResponse,
+            self._request("POST", "/api/ler-recibo-car", raw_body=dados, content_type="application/pdf", geo="padrao"),
+        )
+
+    def consultar_onr_imovel(
+        self,
+        tipo: TipoBuscaOnr,
+        valor: Optional[str] = None,
+        *,
+        cns: Optional[str] = None,
+        matricula: Optional[str] = None,
+    ) -> OnrImoveisResponse:
+        """Imóvel no registro de imóveis (ONR) por identificador (``GET /api/consultar-onr-imovel``).
+
+        ``tipo``: cnm, sigef-certificacao, snci-certificacao, ccir, rip, sncr, nome-imovel ou car,
+        com ``valor``; ou ``cns-matricula`` com ``cns`` e ``matricula``.
+        """
+        if not tipo:
+            raise ValueError("Informe o tipo da busca.")
+        if tipo == "cns-matricula":
+            if not (cns and cns.strip() and matricula and matricula.strip()):
+                raise ValueError("Informe cns e matricula.")
+        elif not (valor and valor.strip()):
+            raise ValueError("Informe o valor da busca.")
+        params = {
+            "tipo": tipo,
+            "valor": valor.strip() if valor and valor.strip() else None,
+            "cns": cns.strip() if cns and cns.strip() else None,
+            "matricula": matricula.strip() if matricula and matricula.strip() else None,
+        }
+        return cast(OnrImoveisResponse, self._request("GET", "/api/consultar-onr-imovel", params=params, geo="padrao"))
+
+    def consultar_onr_entorno(
+        self,
+        *,
+        lat: Optional[float] = None,
+        lng: Optional[float] = None,
+        raio_m: Optional[int] = None,
+        bbox: Optional[str] = None,
+        camadas: Optional[str] = None,
+        geometria_precisa: bool = False,
+    ) -> OnrEntornoResponse:
+        """Imóveis do ONR numa área (``GET /api/consultar-onr-entorno``).
+
+        Informe ``lat`` + ``lng`` (+ ``raio_m``) ou ``bbox``.
+        """
+        params = {
+            **_area_geo(None, lat, lng, raio_m, bbox),
+            "camadas": camadas,
+            "geometria_precisa": geometria_precisa or None,
+        }
+        return cast(OnrEntornoResponse, self._request("GET", "/api/consultar-onr-entorno", params=params, geo="padrao"))
+
+    def consultar_onr_circunscricao(self, lat: float, lng: float) -> CircunscricaoResponse:
+        """Cartório (circunscrição) de um ponto (``GET /api/consultar-onr-circunscricao``)."""
+        if lat is None or lng is None:
+            raise ValueError("Informe lat e lng.")
+        return cast(
+            CircunscricaoResponse,
+            self._request("GET", "/api/consultar-onr-circunscricao", params={"lat": lat, "lng": lng}, geo="padrao"),
+        )
+
     # ------------------------------------------------------------- Perfil
 
     def perfil_produtor(
@@ -781,6 +957,7 @@ class FiscalAPI:
         idempotent: Optional[bool] = None,
         binario: bool = False,
         lista: bool = False,
+        geo: Optional[Literal["padrao", "demonstrativo"]] = None,
     ) -> Any:
         url = self.base_url + path
         query = _encode_query(params or {})
@@ -802,7 +979,7 @@ class FiscalAPI:
         if headers:
             req_headers.update(headers)
 
-        repete = method == "GET" or idempotent is True
+        repete = geo is None and (method == "GET" or idempotent is True)
         attempt = 0
         while True:
             req = urllib.request.Request(url, data=data, method=method, headers=req_headers)
@@ -819,10 +996,18 @@ class FiscalAPI:
                     raw_err = exc.read()
                 except OSError:
                     raw_err = b""
-                retryable = (status in _RETRYABLE_ANY_METHOD and b"NFSE_HOMOLOG_LIMITE" not in raw_err) or (
-                    repete and status in _RETRYABLE_IDEMPOTENT
-                )
-                if retryable and attempt < self.max_retries:
+                limite = self.max_retries
+                if geo is not None:
+                    retryable = (
+                        status in _RETRYABLE_ANY_METHOD and not _GEO_SEM_RETRY_429.match(_codigo_do_erro(raw_err) or "")
+                    ) or (status == 503 and geo != "demonstrativo")
+                    if status == 503:
+                        limite = min(limite, _GEO_MAX_RETRIES)
+                else:
+                    retryable = (status in _RETRYABLE_ANY_METHOD and b"NFSE_HOMOLOG_LIMITE" not in raw_err) or (
+                        repete and status in _RETRYABLE_IDEMPOTENT
+                    )
+                if retryable and attempt < limite:
                     time.sleep(_delay(attempt, resp_headers.get("Retry-After")))
                     attempt += 1
                     continue
@@ -836,6 +1021,48 @@ class FiscalAPI:
 
 
 # ---------------------------------------------------------------- utilitários
+
+
+def _codigo_car(codigo: Optional[str]) -> str:
+    c = (codigo or "").strip()
+    if not c:
+        raise ValueError("Informe o código do CAR.")
+    return c
+
+
+def _area_geo(
+    codigo: Optional[str], lat: Optional[float], lng: Optional[float], raio_m: Optional[int], bbox: Optional[str]
+) -> Dict[str, Any]:
+    """Área da busca: valida a combinação de modos antes de gastar a chamada."""
+    ponto = lat is not None or lng is not None
+    modos = sum([bool(codigo and codigo.strip()), ponto, bbox is not None])
+    if modos == 0:
+        raise ValueError("Informe codigo, lat e lng, ou bbox.")
+    if modos > 1:
+        raise ValueError("Use um modo de busca só: codigo, lat e lng, ou bbox.")
+    if ponto and (lat is None or lng is None):
+        raise ValueError("Informe lat e lng juntos.")
+    return {"lat": lat, "lng": lng, "raio_m": raio_m, "bbox": bbox}
+
+
+def _codigo_do_erro(raw: bytes) -> Optional[str]:
+    """Código do erro: ``error``, ``title`` ou ``detail.title``."""
+    try:
+        body = json.loads(raw.decode("utf-8")) if raw else None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(body, dict):
+        return None
+    for chave in ("error", "title", "code"):
+        valor = body.get(chave)
+        if isinstance(valor, str) and valor:
+            return valor
+    detail = body.get("detail")
+    if isinstance(detail, dict):
+        valor = detail.get("title") or detail.get("code")
+        if isinstance(valor, str) and valor:
+            return valor
+    return None
 
 
 def _um_documento(**docs: Optional[str]) -> Dict[str, str]:
@@ -1026,10 +1253,14 @@ def _error_from_response(status: int, raw: bytes, headers: Mapping[str, str]) ->
     message = f"Erro HTTP {status}"
     request_id: Optional[str] = None
     if isinstance(body, dict):
-        code = body.get("error") or body.get("title")
+        code = body.get("error") or body.get("title") or _codigo_do_erro(raw)
         detail = body.get("message") or body.get("detail")
         if isinstance(detail, str) and detail:
             message = detail
+        elif isinstance(detail, dict):
+            texto = detail.get("message")
+            if isinstance(texto, str) and texto:
+                message = texto
         elif isinstance(detail, list) and detail:
             message = "; ".join(str(d.get("msg", d)) if isinstance(d, dict) else str(d) for d in detail)
         request_id = body.get("request_id") or None
