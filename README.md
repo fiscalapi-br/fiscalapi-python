@@ -60,6 +60,15 @@ for ie in resp["results"]:
 | `listar_chaves_monitor_nfe(status=, ativo=, alterado_desde=, cursor=, limite=)` / `iterar_chaves_monitor_nfe(...)` | `GET /api/monitor-nfe/chaves` | Chaves monitoradas (uma página / todas) |
 | `consultar_chave_monitor_nfe(chave)` | `GET /api/monitor-nfe/chaves/{chave}` | Situação, eventos e entregas que falharam |
 | `cadastrar_webhook_monitor_nfe(url)`, `consultar_webhook_monitor_nfe()`, `remover_webhook_monitor_nfe()`, `rotacionar_segredo_webhook_monitor_nfe()`, `testar_webhook_monitor_nfe()` | `/api/monitor-nfe/webhook` | Webhook dos avisos |
+| `consultar_car_imovel(codigo, force_fresh=)` | `GET /api/consultar-car-imovel` | Imóvel no CAR (Cadastro Ambiental Rural) com o polígono |
+| `consultar_car_entorno(codigo= \| lat=, lng= \| bbox=, raio_m=, limite=, pagina=, geometria_saida=)` | `GET /api/consultar-car-entorno` | Imóveis do CAR numa área |
+| `consultar_car_entorno_por_geometria(geometria, buffer_m=, limite=, pagina=, geometria_saida=)` | `POST /api/consultar-car-entorno` | Imóveis do CAR que cruzam um polígono GeoJSON |
+| `consultar_car_demonstrativo(codigo, force_fresh=)` | `GET /api/consultar-car-demonstrativo` | Demonstrativo do CAR (áreas, situação, restrições) |
+| `consultar_car_matriculas(codigo, force_fresh=)` | `GET /api/consultar-car-matriculas` | Matrículas vinculadas e de sobreposição de um CAR |
+| `ler_recibo_car(pdf)` | `POST /api/ler-recibo-car` | Dados do recibo de inscrição do CAR (PDF até 5 MB) |
+| `consultar_onr_imovel(tipo, valor \| cns=, matricula=)` | `GET /api/consultar-onr-imovel` | Imóvel no ONR (Registro de Imóveis) por identificador |
+| `consultar_onr_entorno(lat=, lng= \| bbox=, raio_m=, camadas=, geometria_precisa=)` | `GET /api/consultar-onr-entorno` | Imóveis do ONR numa área |
+| `consultar_onr_circunscricao(lat, lng)` | `GET /api/consultar-onr-circunscricao` | Cartório responsável por um ponto |
 | `criar_empresa_nfse(empresa)`, `listar_empresas_nfse()`, `obter_empresa_nfse(empresa_id)`, `atualizar_empresa_nfse(empresa_id, mudancas)` | `/api/nfse/empresas` | Empresas emissoras de NFS-e |
 | `enviar_certificado_nfse(certificado, senha=)` / `excluir_certificado_nfse(raiz)` | `PUT /api/nfse/certificados` / `DELETE /api/nfse/certificados/{raiz}` | Certificado A1 da empresa (multipart) |
 | `emitir_nfse(nota, idempotency_key=)` | `POST /api/nfse/notas` | Emite NFS-e (assíncrono, `202`) |
@@ -172,6 +181,27 @@ else:
 ```
 
 Aceita CT-e (modelo 57), CT-e OS (67) e GTV-e (64). O certificado A1 precisa ser de um participante do documento (emitente, tomador, remetente, destinatário, expedidor ou recebedor) e **não é armazenado** pela API. Só há cobrança quando o XML é devolvido.
+
+### CAR e ONR
+
+```python
+car = api.consultar_car_imovel("SC-4200705-AB12AB12AB12AB12AB12AB12AB12AB12")
+if car["source_status"]["status"] == "error":
+    pass  # fonte fora: encontrado vem None e a consulta não é cobrada
+elif car["encontrado"]:
+    print(car["imovel"]["area_ha"], car["imovel"]["municipio"])
+
+# Entorno de um ponto, sem os polígonos
+entorno = api.consultar_car_entorno(lat=-27.7116, lng=-49.3634, raio_m=1000, geometria_saida="nenhuma")
+
+# ONR por cartório e matrícula
+onr = api.consultar_onr_imovel("cns-matricula", cns="000000", matricula="12345")
+
+# Recibo de inscrição (PDF cru, até 5 MB): bytes ou caminho do arquivo
+recibo = api.ler_recibo_car("recibo.pdf")
+```
+
+`encontrado` é `None` quando a fonte está fora: confira `source_status` antes de tratar como "não encontrado". Cada chamada respondida cobra 1 consulta. Nas rotas de CAR e ONR o SDK repete no máximo uma vez, só em `503` (respeitando `Retry-After`); o demonstrativo não repete em erro `5xx`, e o `429` de teto diário (`LIMITE_DIARIO_*`) ou de consultas simultâneas (`CONSULTAS_SIMULTANEAS`) nunca é repetido. O recibo que passa de 5 MB ou não começa com `%PDF-` é recusado antes do envio (`ValueError`).
 
 ### Monitor de NF-e por chave
 
