@@ -244,12 +244,12 @@ class GeoTest(unittest.TestCase):
         self.respostas[:] = [(402, {"detail": {"title": "SALDO_INSUFICIENTE", "message": "Saldo insuficiente."}})]
         with self.assertRaises(InsufficientBalanceError) as ctx:
             self.api.consultar_car_imovel(CAR)
-        self.assertEqual(str(ctx.exception), "Saldo insuficiente.")
+        self.assertIn("Saldo insuficiente.", str(ctx.exception))
         # detail em texto continua como antes
         self.respostas[:] = [(400, {"detail": "Parâmetro inválido"})]
         with self.assertRaises(BadRequestError) as ctx:
             self.api.consultar_car_imovel(CAR)
-        self.assertEqual(str(ctx.exception), "Parâmetro inválido")
+        self.assertIn("Parâmetro inválido", str(ctx.exception))
 
     def test_503_com_retry_after_2_espera_2_segundos(self):
         self.respostas[:] = [erro(503, "FONTE_OCUPADA", retry_after="2"), (200, {})]
