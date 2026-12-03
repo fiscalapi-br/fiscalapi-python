@@ -82,6 +82,20 @@ class ConsultaIETodosResponse(TypedDict, total=False):
     complete: bool
 
 
+class RegimeTributarioLinha(TypedDict, total=False):
+    ano: int
+    forma_de_tributacao: str
+    quantidade_de_escrituracoes: Optional[int]
+    cnpj_da_scp: Optional[str]
+
+
+class EnquadramentoTributario(TypedDict, total=False):
+    irpj: Optional[str]
+    ano_calendario: Optional[int]
+    fonte: Optional[Literal["base_mensal", "ecf"]]
+    produtor_rural_pf: Optional[bool]
+
+
 class CNPJResult(TypedDict, total=False):
     razao_social: str
     nome_fantasia: str
@@ -95,6 +109,8 @@ class CNPJResult(TypedDict, total=False):
     endereco: dict
     qsa: List[dict]
     porte: str
+    regime_tributario: Optional[List[RegimeTributarioLinha]]
+    enquadramento_tributario: Optional[EnquadramentoTributario]
 
 
 class CNPJResponse(TypedDict, total=False):

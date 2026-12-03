@@ -103,6 +103,10 @@ for uf in resp["results"]:
 empresa = api.consultar_cnpj("12345678000195")
 print(empresa["result"]["razao_social"], empresa["result"]["situacao_cadastral"])
 
+# Regime tributário: "SIMPLES NACIONAL", "MEI", "LUCRO PRESUMIDO", "LUCRO REAL"...
+regime = empresa["result"].get("enquadramento_tributario") or {}
+print(regime.get("irpj"), regime.get("ano_calendario"), regime.get("fonte"))
+
 # Dado atual, sem cache (consome mais créditos):
 api.consultar_cnpj("12345678000195", force_fresh=True)
 ```
