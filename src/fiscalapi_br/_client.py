@@ -44,6 +44,7 @@ from .types import (
     ConsultaIEResponse,
     ConsultaIETodosResponse,
     CteXmlResponse,
+    DeclaracaoProdutor,
     DemonstrativoCarResponse,
     DifalSaidaResponse,
     EmpresaNfse,
@@ -71,6 +72,7 @@ from .types import (
     StatusNotaNfse,
     SubstituicaoNfseIn,
     TesteWebhookEnfileirado,
+    TriagemProdutorResponse,
     WebhookMonitorAtual,
     WebhookMonitorCriado,
     WebhookNfse,
@@ -99,6 +101,12 @@ TipoBuscaOnr = Literal[
 ]
 
 Certificado = Union[bytes, bytearray, str, "os.PathLike[str]"]
+
+# Triagem IBS/CBS do produtor: cobra, então não repete 5xx nem falha de rede; 429 de teto diário e de
+# triagens simultâneas também não.
+_TRIAGEM_SEM_RETRY_429 = re.compile(r"^(LIMITE_DIARIO_TRIAGEM|TRIAGENS_SIMULTANEAS)$")
+FinalidadeTriagem = Literal["compra_de_produtor", "venda_de_insumo", "cadastro"]
+_FINALIDADES_TRIAGEM = ("compra_de_produtor", "venda_de_insumo", "cadastro")
 
 MONITOR_NFE_MAX_LOTE = 1000
 _MONITOR = "/api/monitor-nfe"
@@ -930,6 +938,50 @@ class FiscalAPI:
             self._request("GET", "/api/consultar-onr-circunscricao", params={"lat": lat, "lng": lng}, geo="padrao"),
         )
 
+    # ------------------------------------------ Triagem IBS/CBS do produtor
+
+    def triagem_ibs_cbs_produtor(
+        self,
+        cpf: str,
+        *,
+        finalidade: FinalidadeTriagem,
+        nome: Optional[str] = None,
+        declaracao: Optional[DeclaracaoProdutor] = None,
+    ) -> TriagemProdutorResponse:
+        """Triagem IBS/CBS do produtor rural pelo CPF (``POST /api/triagem-ibs-cbs-produtor``).
+
+        O CPF vai no corpo JSON, nunca na URL. Devolve o nível de indício (1 a 4) com
+        motivos datados, base legal, perguntas a fazer ao produtor e quando reverificar.
+        Com ``declaracao``, o nível 1 confirma a condição e a data de efeito. Triagem com
+        evidência datada: não substitui o cadastro oficial.
+
+        Cobra 20 créditos, mais 1 por empresa do produtor conferida no Simples Nacional
+        (até 3). Pode levar até 90 s. Não é repetida em 5xx nem em falha de rede; o 429
+        ``LIMITE_DIARIO_TRIAGEM`` e ``TRIAGENS_SIMULTANEAS`` também não.
+
+        Args:
+            cpf: CPF do produtor, com ou sem pontuação.
+            finalidade: ``compra_de_produtor``, ``venda_de_insumo`` ou ``cadastro``.
+            nome: opcional; só confirma o nome da inscrição estadual.
+            declaracao: declaração do produtor, com os nomes de campo da API.
+        """
+        digitos = re.sub(r"\D", "", cpf or "")
+        if not digitos:
+            raise ValueError("Informe o CPF.")
+        if finalidade not in _FINALIDADES_TRIAGEM:
+            raise ValueError("Informe a finalidade: compra_de_produtor, venda_de_insumo ou cadastro.")
+        body: Dict[str, Any] = {"cpf": digitos, "finalidade": finalidade}
+        if nome and nome.strip():
+            body["nome"] = nome.strip()
+        if declaracao is not None:
+            body["declaracao"] = declaracao
+        return cast(
+            TriagemProdutorResponse,
+            self._request(
+                "POST", "/api/triagem-ibs-cbs-produtor", json_body=body, sem_retry_429=_TRIAGEM_SEM_RETRY_429
+            ),
+        )
+
     # ------------------------------------------------------------- Perfil
 
     def perfil_produtor(
@@ -958,6 +1010,7 @@ class FiscalAPI:
         binario: bool = False,
         lista: bool = False,
         geo: Optional[Literal["padrao", "demonstrativo"]] = None,
+        sem_retry_429: Optional["re.Pattern[str]"] = None,
     ) -> Any:
         url = self.base_url + path
         query = _encode_query(params or {})
@@ -1004,9 +1057,11 @@ class FiscalAPI:
                     if status == 503:
                         limite = min(limite, _GEO_MAX_RETRIES)
                 else:
-                    retryable = (status in _RETRYABLE_ANY_METHOD and b"NFSE_HOMOLOG_LIMITE" not in raw_err) or (
-                        repete and status in _RETRYABLE_IDEMPOTENT
-                    )
+                    retryable = (
+                        status in _RETRYABLE_ANY_METHOD
+                        and b"NFSE_HOMOLOG_LIMITE" not in raw_err
+                        and not (sem_retry_429 and sem_retry_429.match(_codigo_do_erro(raw_err) or ""))
+                    ) or (repete and status in _RETRYABLE_IDEMPOTENT)
                 if retryable and attempt < limite:
                     time.sleep(_delay(attempt, resp_headers.get("Retry-After")))
                     attempt += 1
