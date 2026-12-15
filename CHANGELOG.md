@@ -2,6 +2,12 @@
 
 As versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada tag `vX.Y.Z` publica o pacote no PyPI.
 
+## 0.9.0 (2026-12-21)
+
+- Triagem IBS/CBS do produtor rural: `triagem_ibs_cbs_produtor(cpf, finalidade=, nome=, declaracao=)` (`POST /api/triagem-ibs-cbs-produtor`, CPF no corpo).
+- Tipos `DeclaracaoProdutor` e `TriagemProdutorResponse`.
+- Sem nova tentativa em `5xx` e falha de rede; o `429` `LIMITE_DIARIO_TRIAGEM` e `TRIAGENS_SIMULTANEAS` não é repetido.
+
 ## 0.8.0 (2026-11-30)
 
 - CAR e ONR (Registro de Imóveis):
