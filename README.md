@@ -2,7 +2,7 @@
 
 SDK oficial em Python da [FiscalAPI](https://fiscalapi.com.br) para consultar inscrição estadual (SINTEGRA) nos 27 estados, CNPJ na Receita Federal, Simples Nacional, certidões (CND estadual, CND Federal, CNDT, CRF/FGTS), XML de NF-e e de CT-e pela chave e imóvel rural no CNIR/CAFIR e no SIGEF. O Monitor de NF-e acompanha a nota pela chave, sem certificado, e avisa no seu webhook quando ela é cancelada.
 
-Cobre também NFS-e por chave, DIFAL de saída por UF, emissão de NFS-e Nacional e perfil do produtor rural. Pacote `fiscalapi-br` no PyPI. Documentação: [docs.fiscalapi.com.br](https://docs.fiscalapi.com.br) e [guia Python](https://docs.fiscalapi.com.br/docs/guias/python-lote).
+Cobre também NFS-e por chave, DIFAL de saída por UF, emissão de NFS-e Nacional, perfil do produtor rural e triagem IBS/CBS do produtor rural. Pacote `fiscalapi-br` no PyPI. Documentação: [docs.fiscalapi.com.br](https://docs.fiscalapi.com.br) e [guia Python](https://docs.fiscalapi.com.br/docs/guias/python-lote).
 
 - Zero dependências (só a biblioteca padrão).
 - Python 3.9 ou superior.
@@ -81,6 +81,7 @@ for ie in resp["results"]:
 | `consultar_sigef_parcela(uuid, force_fresh=False)` | `GET /api/consultar-sigef-parcela` | Uma parcela com polígono, vértices e confrontantes |
 | `consultar_cnir(cpf=/cnpj=)` | `GET /api/consultar-cnir` | Imóveis rurais no CNIR/CAFIR |
 | `perfil_produtor(cpf=/cnpj=)` | `GET /api/perfil-produtor` | Perfil consolidado do produtor |
+| `triagem_ibs_cbs_produtor(cpf, finalidade=, nome=, declaracao=)` | `POST /api/triagem-ibs-cbs-produtor` | Triagem IBS/CBS do produtor rural: nível de indício de 1 a 4 |
 
 Informe **um** documento por chamada (`cpf`, `cnpj` ou, onde couber, `ie`). Pontuação é aceita. Todas as respostas são `dict` com o JSON da API; os tipos em `fiscalapi_br.types` ajudam no autocompletar.
 
@@ -397,6 +398,25 @@ print(cnir["total_imoveis"], "imóveis")
 ```python
 perfil = api.perfil_produtor(cpf="12345678909")
 ```
+
+### Triagem IBS/CBS do produtor rural
+
+```python
+t = api.triagem_ibs_cbs_produtor(
+    "529.982.247-25",
+    finalidade="compra_de_produtor",  # ou "venda_de_insumo", "cadastro"
+)
+print(t["nivel"], t["nivel_codigo"], t["forca"])  # ex.: 2 indicios_de_contribuinte moderado
+for m in t["motivos"]:
+    print(m["texto"], m["base_legal"], m["data_referencia"])
+for p in t["pendencias"]:
+    print(p["perguntas"])  # o que perguntar ao produtor
+print(t["reverificar_em"], t["aviso"])
+```
+
+O CPF vai no corpo, nunca na URL. Níveis: 1 `confirmado_pelo_produtor`, 2 `indicios_de_contribuinte`, 3 `indicios_de_nao_contribuinte`, 4 `sem_indicios_suficientes`. Com a `declaracao` do produtor (`DeclaracaoProdutor`, mesmos nomes de campo da API; aceita `date` e `Decimal`), o nível 1 traz `condicao`, `condicao_desde` e `condicao_vigente`. As empresas em `empresas_compativeis` são compatíveis com o produtor, não um vínculo confirmado.
+
+Triagem com evidência datada: não substitui o cadastro oficial. Cobra 20 créditos, mais 1 por empresa do produtor conferida no Simples Nacional (até 3); não cobra quando nada respondeu. Pode levar até 90 s. Limites por conta: 2.000 triagens por dia (`429 LIMITE_DIARIO_TRIAGEM`) e 3 ao mesmo tempo (`429 TRIAGENS_SIMULTANEAS`); esses dois não são repetidos pelo SDK.
 
 ## Status da fonte
 

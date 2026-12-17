@@ -259,7 +259,7 @@ class GeoTest(unittest.TestCase):
         dorme.assert_called_once_with(2.0)
 
     def test_versao(self):
-        self.assertEqual(__version__, "0.8.0")
+        self.assertEqual(__version__, "0.9.0")
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ SDK não descarta nada do que a API devolve.
 """
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional, TypedDict, Union
 
@@ -205,6 +206,89 @@ class CteXmlResponse(TypedDict, total=False):
     xml: Optional[str]  # cteProc completo, só com status "ok"
     mensagem: str
     creditos_cobrados: int
+
+
+# Triagem IBS/CBS do produtor rural (POST /api/triagem-ibs-cbs-produtor).
+FinalidadeTriagem = Literal["compra_de_produtor", "venda_de_insumo", "cadastro"]
+ForcaTriagem = Literal["forte", "moderado", "fraco", "nenhum"]
+CondicaoIbsCbs = Literal["contribuinte", "nao_contribuinte", "nao_contribuinte_nas_operacoes_de_integracao"]
+RegimeIbsCbs = Literal["regular", "regular_futuro", "simples_das", "nao_consultado", "fora_do_simples"]
+
+
+class _DeclaracaoProdutorObrigatoria(TypedDict):
+    modelo_versao: str  # versão do modelo de declaração que o produtor assinou (texto livre)
+    data: Union[str, date]  # data em que o produtor assinou; não pode estar no futuro
+    ano: int  # ano-calendário declarado (2026 em diante); vale até 31/12 desse ano
+    optou: bool  # pediu a opção pelo regime regular do IBS e da CBS (LC 214/2025, art. 165)
+    receita_2024_acima_do_limite: bool  # receita de 2024 igual ou maior que R$ 3,6 milhões
+    # Receita do ano até a data, em reais: todas as inscrições estaduais e as empresas
+    # agropecuárias de que é sócio, sem integração, bens usados na produção e terra nua.
+    acumulado_ano: Union[Decimal, str, int, float]
+    integracao: bool  # tem contrato de integração com agroindústria
+    tem_cnpj_pf: bool  # tem CNPJ de produtor rural pessoa física
+
+
+class DeclaracaoProdutor(_DeclaracaoProdutorObrigatoria, total=False):
+    """Declaração do produtor. Campo desconhecido é recusado (422 ``PAYLOAD_INVALIDO``)."""
+
+    data_pedido_opcao: Optional[Union[str, date]]  # a opção vale do 1º dia do mês seguinte
+    inicio_atividade: Optional[Union[str, date]]  # se no ano, o limite fica proporcional aos meses
+    cnpjs_declarados: List[str]  # CNPJs (ou raízes de 8 dígitos) somados na receita, até 100
+    mes_do_excesso: Optional[Union[str, date]]  # 1º dia do mês em que o ano passou de 120% do limite
+    acumulado_ano_anterior: Optional[Union[Decimal, str, int, float]]  # exigida a partir de 2027
+    mes_do_excesso_anterior: Optional[Union[str, date]]
+
+
+class MotivoTriagem(TypedDict, total=False):
+    codigo: str
+    texto: str
+    base_legal: str
+    forca: ForcaTriagem
+    data_referencia: str
+    consultado_em: str
+
+
+class PendenciaTriagem(TypedDict, total=False):
+    codigo: str
+    perguntas: List[str]  # o que perguntar ao produtor
+
+
+class InscricaoTriagem(TypedDict, total=False):
+    uf: str
+    inscricao_estadual: str
+    situacao: Literal["ativa", "inativa"]
+    inicio_atividade: Optional[str]
+
+
+class EmpresaCompativelTriagem(TypedDict, total=False):
+    cnpj: str
+    razao_social: str
+    situacao: str
+    regime_ibs_cbs: Optional[RegimeIbsCbs]
+    regime_ibs_cbs_desde: Optional[str]
+
+
+class TriagemProdutorResponse(TypedDict, total=False):
+    nivel: Literal[1, 2, 3, 4]
+    nivel_codigo: Literal[
+        "confirmado_pelo_produtor",
+        "indicios_de_contribuinte",
+        "indicios_de_nao_contribuinte",
+        "sem_indicios_suficientes",
+    ]
+    condicao: Optional[CondicaoIbsCbs]  # condição apurada no nível 1; pode começar no futuro
+    condicao_desde: Optional[str]
+    condicao_vigente: Optional[CondicaoIbsCbs]  # a que vale no dia da triagem (nível 1)
+    forca: ForcaTriagem
+    motivos: List[MotivoTriagem]
+    pendencias: List[PendenciaTriagem]
+    reverificar_em: str  # quando vale fazer a triagem de novo
+    aviso: str  # "Triagem com evidência datada. Não substitui o cadastro oficial."
+    evidencia_id: str  # identificador do conjunto de evidências, para guardar com a decisão
+    consultado_em: str
+    inscricoes: List[InscricaoTriagem]
+    empresas_compativeis: List[EmpresaCompativelTriagem]  # compatíveis com o produtor, não vínculo confirmado
+    cnpj_produtor_pf_compativel: List[str]
 
 
 # DIFAL de saída (Beta). Só "paga" quita; sem_guia_no_portal,
